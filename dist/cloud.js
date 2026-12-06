@@ -17,7 +17,7 @@ service cloud.firestore {
       allow create, update: if owner()
         && request.resource.data.keys().hasOnly(['id','mode','rules','seed','score','elapsed','maxExponent','moves','status','endedAt','startedAt'])
         && request.resource.data.id == recordId
-        && request.resource.data.rules == 'overdrive-2'
+        && request.resource.data.rules in ['overdrive-2', 'overdrive-3', 'overdrive-4']
         && request.resource.data.score is string
         && request.resource.data.score.matches('^[0-9]{1,1000}$')
         && request.resource.data.elapsed is number

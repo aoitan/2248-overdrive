@@ -81,3 +81,7 @@ python3 -m http.server 8000 --directory dist
 ```sh
 node --test tests/*.test.cjs
 ```
+
+## ライセンス
+
+ソースコードは [MIT License](LICENSE) で公開しています。

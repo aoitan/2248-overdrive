@@ -85,3 +85,7 @@ node --test tests/*.test.cjs
 ```
 
 プレイログのスキーマ、サンプルJSON、容量の目安、分析方法は [プレイログ仕様](docs/play-log.md) を参照。
+
+## ライセンス
+
+ソースコードは [MIT License](LICENSE) で公開しています。

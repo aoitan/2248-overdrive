@@ -86,10 +86,39 @@ function paintTile(el,value,type,effective){
  el.textContent=type==='rainbow'?(effective?`✦ ${formatTile(effective)}`:'✦'):formatTile(value);
 }
 function tone(step=0,type='tap'){if(!sound)return;try{audioCtx??=new(window.AudioContext||window.webkitAudioContext)();audioCtx.resume();let t=audioCtx.currentTime;const notes=type==='merge'?[0,4,7,12]:[step%15];notes.forEach((n,j)=>{let o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';o.frequency.value=261.63*2**(n/12);g.gain.setValueAtTime(.0001,t+j*.065);g.gain.exponentialRampToValueAtTime(.1,t+j*.065+.01);g.gain.exponentialRampToValueAtTime(.0001,t+j*.065+.20);o.connect(g).connect(audioCtx.destination);o.start(t+j*.065);o.stop(t+j*.065+.22);});}catch(e){}}
-function render(popIndex=-1){$('grid').replaceChildren(...board.map((v,i)=>{let b=document.createElement('button');b.className='tile'+(v>=512?' high':'')+(path.includes(i)?' selected':'')+(i===popIndex?' pop':'');b.dataset.i=i;paintTile(b,v,specials[i],rainbowValue(i));b.setAttribute('aria-label',`${Math.floor(i/5)+1}行${i%5+1}列 ${specials[i]==='rainbow'?'虹':v+(specials[i]==='bomb'?' 爆弾':'')}`);b.setAttribute('aria-pressed',path.includes(i));b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectTap(i);}});return b;}));showScore('score',score);showScore('best',best);$('undo').disabled=busy||!previous||competitive();$('hint').disabled=busy||competitive();$('restart').disabled=busy;$('arena').setAttribute('aria-busy',busy);const active=overdriveActive();$('game').classList.toggle('fever',active);$('feverLabel').textContent=active?'⚡ OVERDRIVE / SCORE ×2':'OVERDRIVE CHARGE';$('charge').textContent=active?`残り ${fever} 手`:`${energy} / 100`;$('bar').style.width=(active?fever/5*100:energy)+'%';drawLine();preview();}
+function render(popIndex=-1){
+ const targeting=typeof rewardTarget!=='undefined'&&rewardTarget!==null;
+ $('grid').replaceChildren(...board.map((v,i)=>{
+  const b=document.createElement('button');
+  const targetClass=targeting?rewardTargetClass(i):'';
+  b.className='tile'+(v>=512?' high':'')+(path.includes(i)?' selected':'')+(i===popIndex?' pop':'')+targetClass;
+  b.dataset.i=i;
+  paintTile(b,v,specials[i],rainbowValue(i));
+  b.setAttribute('aria-label',`${Math.floor(i/COLS)+1}行${i%COLS+1}列 ${specials[i]==='rainbow'?'虹':v+(specials[i]==='bomb'?' 爆弾':'')}`);
+  b.setAttribute('aria-pressed',path.includes(i)||targetClass===' reward-target-selected');
+  if(targeting){
+   b.disabled=!targetClass;
+   b.onclick=()=>rewardTargetTap(i);
+  }else{
+   b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectTap(i);}});
+  }
+  return b;
+ }));
+ showScore('score',score);showScore('best',best);$('undo').disabled=busy||!previous||competitive();$('hint').disabled=busy||competitive();$('restart').disabled=busy;$('arena').setAttribute('aria-busy',busy);
+ const active=overdriveActive();$('game').classList.toggle('fever',active);$('feverLabel').textContent=active?'⚡ OVERDRIVE / SCORE ×2':'OVERDRIVE CHARGE';$('charge').textContent=active?`残り ${fever} 手`:`${energy} / 100`;$('bar').style.width=(active?fever/5*100:energy)+'%';
+ drawLine();
+ preview(targeting);
+}
 function drawLine(){let a=$('arena').getBoundingClientRect();$('line').setAttribute('points',path.map(i=>{let r=$('grid').children[i].getBoundingClientRect();return `${r.x+r.width/2-a.x},${r.y+r.height/2-a.y}`}).join(' '));}
-function preview(){
- const options=routeOptions(path),ready=mergeOption(path,options),route=$('route');
+function preview(targeting=false){
+ const route=$('route');
+ $('result').hidden=targeting;
+ if(targeting){
+  route.classList.remove('locked');
+  route.textContent='報酬の対象を選んで確認';
+  return;
+ }
+ const options=routeOptions(path),ready=mergeOption(path,options);
  route.classList.toggle('locked',path.length>1&&options.length===1);
  if(path.length>1){
   const chosen=ready||options[0],pending=options.length>1;

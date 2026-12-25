@@ -83,3 +83,5 @@ python3 -m http.server 8000 --directory dist
 ```sh
 node --test tests/*.test.cjs
 ```
+
+プレイログのスキーマ、サンプルJSON、容量の目安、分析方法は [プレイログ仕様](docs/play-log.md) を参照。

@@ -5,6 +5,8 @@ let board=[],specials=Array(N).fill(null),score=0n,best=0n,energy=0,fever=0,path
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function exponent(v){return v.toString(2).length-1;}
 const STEP_MAX_EXPONENT=3;
+const OVERDRIVE_CHARGE_THRESHOLD=100, OVERDRIVE_DURATION=5;
+function chainCharge(length){return length*5+(length>=5?10:0);}
 const CHAIN_RULES=Array.from({length:STEP_MAX_EXPONENT+1},(_,power)=>({
  ratio:2**power,
  minLength:Math.max(2,power+1)
@@ -12,21 +14,39 @@ const CHAIN_RULES=Array.from({length:STEP_MAX_EXPONENT+1},(_,power)=>({
 const CHAIN_GUIDE=CHAIN_RULES.map(({ratio,minLength})=>`${ratio===1?'同値':'×'+ratio}は${minLength}枚`).join(' / ')+'から';
 const HINT_MAX_LENGTH=Math.max(7,STEP_MAX_EXPONENT+1);
 function maxTile(values=board){return values.reduce((a,b)=>a>b?a:b,2n);}
-function rand(){const cap=Math.min(6,Math.max(3,exponent(maxTile())-2));return 2n**BigInt(1+Math.floor(dealRandom()*cap));}
-function rollSpecial(){const r=dealRandom();return r<.04?'bomb':r<.07?'rainbow':null;}
-function fresh(){if(run.mode==='rogue'){const tiles=Array.from({length:N},rogueDraw);board=tiles.map(t=>t.value);specials=tiles.map(t=>t.type);score=0n;energy=0;fever=0;previous=null;path=[];ensureMoves();render();save();return;}specials=Array.from({length:N},rollSpecial);board=Array.from({length:N},()=>2n**BigInt(1+Math.floor(dealRandom()*3)));score=0n;energy=0;fever=0;previous=null;path=[];ensureMoves();render();save();}
+function spawnExponentCap(values=board){return Math.min(6,Math.max(3,exponent(maxTile(values))-2));}
+function rand(){return 2n**BigInt(1+Math.floor(dealRandom()*spawnExponentCap()));}
+const NORMAL_BOMB_PERCENT=4, NORMAL_RAINBOW_PERCENT=3;
+function rollSpecial(){
+ const r=dealRandom();
+ return r<NORMAL_BOMB_PERCENT/100?'bomb':r<(NORMAL_BOMB_PERCENT+NORMAL_RAINBOW_PERCENT)/100?'rainbow':null;
+}
+function fresh(source=null,resetBefore=null){
+ if(run.mode==='rogue'){
+  const tiles=Array.from({length:N},rogueDraw);
+  board=tiles.map(t=>t.value);specials=tiles.map(t=>t.type);
+ }else{
+  specials=Array.from({length:N},rollSpecial);
+  board=Array.from({length:N},()=>2n**BigInt(1+Math.floor(dealRandom()*3)));
+ }
+ score=0n;energy=0;fever=0;previous=null;path=[];
+ const rescue=ensureMoves();
+ if(source)logRunStart(source,rescue);
+ if(resetBefore)logBoardReset(resetBefore,rescue);
+ render();save();
+}
 function save(){persistGame();}
 function load(){restoreGame();}
 function adjacent(a,b){return Math.abs(a%COLS-b%COLS)+Math.abs(Math.floor(a/COLS)-Math.floor(b/COLS))===1;}
 function neighbors(i){return Array.from({length:N},(_,j)=>j).filter(j=>adjacent(i,j));}
 function overdriveActive(){return fever>0&&run.status==='playing';}
 // Keep step routes as prefixes until they have enough tiles to merge.
-function routeOptions(p){
+function routeOptions(p,allowOverdrive=overdriveActive()){
  if(!p.length||new Set(p).size!==p.length||p.some((i,k)=>board[i]===undefined||(k>0&&!adjacent(p[k-1],i))))return [];
  const known=p.findIndex(i=>specials[i]!=='rainbow');
  const firstValue=board[p[0]];
  const doubleValue=firstValue*2n;
- const isOverdrive=overdriveActive()&&known===0&&p.every(i=>specials[i]==='rainbow'||board[i]===firstValue||board[i]===doubleValue);
+ const isOverdrive=allowOverdrive&&known===0&&p.every(i=>specials[i]==='rainbow'||board[i]===firstValue||board[i]===doubleValue);
  const rules=isOverdrive?CHAIN_RULES.slice(1):CHAIN_RULES;
  const options=rules.flatMap(({ratio,minLength})=>{
   const factor=BigInt(ratio);
@@ -58,13 +78,13 @@ function rainbowValue(i){
  return options.every(o=>o.values[k]===v)?v:null;
 }
 function blastFor(selection){
- const chosen=new Set(selection),cleared=new Set(),detonated=new Set();
+ const chosen=new Set(selection),cleared=new Set(),detonated=new Set(),protectedCells=new Set();
  const queue=selection.filter(i=>specials[i]==='bomb');
  while(queue.length){const i=queue.shift();if(detonated.has(i))continue;detonated.add(i);
-  for(const j of neighbors(i)){if(!chosen.has(j))cleared.add(j);if(specials[j]==='bomb'&&!detonated.has(j))queue.push(j);}
+  for(const j of neighbors(i)){if(chosen.has(j))protectedCells.add(j);else cleared.add(j);if(specials[j]==='bomb'&&!detonated.has(j))queue.push(j);}
  }
  const bonus=[...cleared].reduce((sum,i)=>sum+(specials[i]==='rainbow'?2n:board[i]),0n);
- return {cleared,detonated,bonus};
+ return {cleared,detonated,protectedCells,bonus};
 }
 function formatTile(value){
  if(value<16384)return String(value);
@@ -171,8 +191,9 @@ function animateTile(el,frames,duration,extra={}){
 async function commit(){
  if(busy||path.length<2||!inputAllowed()||!validPath(path))return;
  moveCheckpoint=JSON.parse(encode(snapshot()));busy=true;dragging=false;
- previous={board:[...board],specials:[...specials],score,energy,fever,rngDeal,rngRescue,moves:run.moves};
+ previous={board:[...board],specials:[...specials],score,energy,fever,rngDeal,rngRescue,moves:run.moves,overdriveId:run.playLogOverdrive??null};
  const selection=[...path],blast=blastFor(selection),len=selection.length,value=merged(),end=selection.at(-1),active=fever>0,gain=value*(len>=5?2n:1n)*(active?2n:1n)-blast.bonus;
+ const observedMove=observeChain(selection,blast,active,value,gain);
  const acceptedAt=elapsed();run.moves++;run.actions.push({path:selection,at:Math.round(acceptedAt)});
  const oldCells=[...$('grid').children],rects=oldCells.map(el=>el.getBoundingClientRect()),r=rects[end];
  const plan=planFall(board,selection,value,rand,specials,blast.cleared);
@@ -188,7 +209,8 @@ async function commit(){
   await animateTile(oldCells[end],[{transform:'scale(.8)',filter:'brightness(1.6)'},{transform:'scale(1)',filter:'brightness(1)'}],140);
   board=plan.board;specials=plan.specials;
   score=score+gain<0n?0n:score+gain;if(!competitive())best=best>score?best:score;checkTarget(value,acceptedAt);if(run.mode==='rogue')rogueAfterMove(gain);let entered=false;
-  if(active)fever--;else{energy+=len*5+(len>=5?10:0);if(energy>=100){energy=0;fever=5;entered=true;}}
+  if(active)fever--;else{energy+=chainCharge(len);if(energy>=OVERDRIVE_CHARGE_THRESHOLD){energy=0;fever=OVERDRIVE_DURATION;entered=true;}}
+  logChain(observedMove,plan,entered,acceptedAt);
   moveCheckpoint=null;render();save();
   const cells=[...$('grid').children],targets=cells.map(el=>el.getBoundingClientRect());
   const step=rects[COLS].y-rects[0].y;
@@ -203,6 +225,11 @@ async function commit(){
   const finalRect=cells[landed.to].getBoundingClientRect();
   const repaired=ensureMoves();
   if(repaired){
+   const state=observedState();
+   playLog.append([playLog.event('board_rescue',{
+    reason:'after_chain', chainSeq:observedMove.seq, state, rescue:observedRescue(repaired)
+   },state)]);
+   save();
    $('result').textContent='手詰まり救済：ランダムな隣接ペアを作成';
    await animateTile(cells[repaired.target],[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.75)'}],160);
    render();
@@ -248,7 +275,7 @@ function findHint(){
  for(let i=0;i<N&&bestPath.length<HINT_MAX_LENGTH;i++)dfs([i]);
  return bestPath;
 }
-$('hint').onclick=()=>{if(busy||competitive())return;path=[];render();let p=findHint();p.forEach(i=>$('grid').children[i].classList.add('hint'));toast(`${p.length}個つながる！ 光るマスをなぞろう`);};$('undo').onclick=()=>{if(busy||!previous||competitive())return;({board,specials,score,energy,fever,rngDeal,rngRescue}=previous);run.moves=previous.moves;run.actions.pop();previous=null;path=[];render();save();toast('ひとつ前の盤面に戻しました');};$('sound').onclick=()=>{sound=!sound;$('sound').textContent=sound?'♪ SOUND ON':'♪ SOUND OFF';$('sound').setAttribute('aria-pressed',sound);if(sound)tone(0,'merge');};$('help').onclick=()=>$('helpDialog').showModal();$('closeHelp').onclick=()=>$('helpDialog').close();$('restart').onclick=()=>openSetup();$('cancelReset').onclick=()=>$('resetDialog').close();$('confirmReset').onclick=()=>{fresh();$('resetDialog').close();};
+$('hint').onclick=()=>{if(busy||competitive())return;path=[];render();let p=findHint();p.forEach(i=>$('grid').children[i].classList.add('hint'));toast(`${p.length}個つながる！ 光るマスをなぞろう`);};$('undo').onclick=()=>{if(busy||!previous||competitive())return;const before=observedState(),previousOverdrive=previous.overdriveId,undoneChainSeq=previous.chainSeq;({board,specials,score,energy,fever,rngDeal,rngRescue}=previous);run.moves=previous.moves;run.actions.pop();previous=null;path=[];logUndo(before,previousOverdrive,undoneChainSeq);render();save();toast('ひとつ前の盤面に戻しました');};$('sound').onclick=()=>{sound=!sound;$('sound').textContent=sound?'♪ SOUND ON':'♪ SOUND OFF';$('sound').setAttribute('aria-pressed',sound);if(sound)tone(0,'merge');};$('help').onclick=()=>$('helpDialog').showModal();$('closeHelp').onclick=()=>$('helpDialog').close();$('restart').onclick=()=>openSetup();$('cancelReset').onclick=()=>$('resetDialog').close();$('confirmReset').onclick=()=>{if(busy)return;const before=observedState();fresh(null,before);$('resetDialog').close();};
 for(const id of ['score','best']){const el=$(id);el.setAttribute('role','button');el.tabIndex=0;el.onclick=()=>{if(id==='best'&&competitive())toast(modes[run.mode].name+'の自己記録：'+el.textContent);else toast((id==='score'?'スコア：':'自己ベスト：')+(id==='score'?score:best).toLocaleString('ja-JP'));};el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.onclick();}};}
 function toast(s){$('toast').textContent=s;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
 function banner(title,sub){let el=document.createElement('div');el.className='burst';el.append(document.createTextNode(title));let small=document.createElement('small');small.textContent=sub;el.append(small);$('arena').append(el);setTimeout(()=>el.remove(),950);if(!reduced){$('arena').classList.remove('shake');void $('arena').offsetWidth;$('arena').classList.add('shake');}}

@@ -50,6 +50,8 @@ function chooseReward(kind,cardId){const r=run.rogue;if(busy||run.status!=='play
  const boardOnly=kind==='defuse'||kind==='eraseTile';
  const index=boardOnly?rewardTargetIndex(cardId):null;
  if(boardOnly&&(index<0||(kind==='defuse'&&specials[index]!=='bomb')))return false;
+ const observation=observeReward(kind,card,index,rewardTarget);
+ let fall=observedFall(null),rescue=null;
  if(kind==='defuse'){
   specials[index]=null;
   detail=`導火線カット：${Math.floor(index/5)+1}行${index%5+1}列`;
@@ -57,7 +59,8 @@ function chooseReward(kind,cardId){const r=run.rogue;if(busy||run.status!=='play
  if(kind==='eraseTile'){
   const beforeLabel=specials[index]==='rainbow'?'虹':formatTile(board[index]);
   const plan=planFall(board,[],undefined,rand,specials,new Set([index]));
-  board=plan.board;specials=plan.specials;ensureMoves();
+  fall=observedFall(plan);
+  board=plan.board;specials=plan.specials;rescue=ensureMoves();
   detail=`${beforeLabel}を消去：${Math.floor(index/5)+1}行${index%5+1}列`;
  }
  if(kind==='extraHands')r.handBonus=(r.handBonus||0)+2;
@@ -74,7 +77,8 @@ function chooseReward(kind,cardId){const r=run.rogue;if(busy||run.status!=='play
  if(kind==='doubleAll'||kind==='halfAll')r.deck.forEach(c=>{if(c.type==='number')c.exp=Math.max(1,c.exp+(kind==='doubleAll'?1:-1));});
  if(kind==='bombDown')r.bombRate=Math.max(0,r.bombRate-3);
  if(kind==='bombUp')r.bombRate=Math.min(40,r.bombRate+4);
- r.upgrades.push({stage:r.stage+1,detail});r.stage++;r.hands=ROGUE_HANDS+(r.handBonus||0);r.progress='0';r.phase='play';r.offers=[];r.pile=[];rewardDismissed=false;endRewardTarget();previous=null;$('rewardDialog').close();render();updateRunUI();save();banner('LEVEL UP!',detail);return true;
+ const applied=observedState();
+ r.upgrades.push({stage:r.stage+1,detail});r.stage++;r.hands=ROGUE_HANDS+(r.handBonus||0);r.progress='0';r.phase='play';r.offers=[];r.pile=[];logReward(observation,applied,fall,rescue);rewardDismissed=false;endRewardTarget();previous=null;$('rewardDialog').close();render();updateRunUI();save();banner('LEVEL UP!',detail);return true;
 }
 const deckTargetKinds=new Set(['remove','double','half','double2','double3']);
 const boardTargetKinds=new Set([...deckTargetKinds,'defuse','eraseTile']);
@@ -140,7 +144,7 @@ function showAbsentRewardTargets(kind){
  $('rewardTargetAbsent').hidden=!options.children.length;
 }
 function beginRewardTarget(kind){
- rewardTarget={kind,cardId:null,selectedIndex:null};
+ rewardTarget={kind,cardId:null,selectedIndex:null,selectionId:logRewardSelection(kind)};
  save();
  rewardDismissed=true;
  $('rewardDialog').close();
@@ -192,6 +196,14 @@ function showRewards(){
   $('rewardChoices').append(card);
  }
  if(!$('rewardDialog').open)$('rewardDialog').showModal();
+ if(run.playLogShownStage!==r.stage){
+  run.playLogShownStage=r.stage;
+  const state=observedState();
+  playLog.append([playLog.event('reward_offered',{
+   offerId:'stage-'+r.stage, offers:[...r.offers], remainingHands:r.hands, maxExponent:state.maxExponent
+  },state)]);
+  save();
+ }
 }
 function showDeck(){const r=run.rogue;$('deckStats').textContent=`${r.deck.length}枚 / 数字に爆弾 ${r.bombRate}% / 虹 ${r.deck.filter(c=>c.type==='rainbow').length}枚`;$('deckCards').replaceChildren();const groups=new Map();for(const c of r.deck){const key=c.type==='rainbow'?'rainbow':c.exp;groups.set(key,(groups.get(key)||0)+1);}for(const [key,count]of groups){const chip=document.createElement('span');chip.className='deckchip'+(key==='rainbow'?' rainbowchip':'');chip.textContent=key==='rainbow'?'✦ 虹':formatTile(1n<<BigInt(key));const small=document.createElement('small');small.textContent=` ×${count} / ${(100*count/r.deck.length).toFixed(1)}%`;chip.append(small);$('deckCards').append(chip);}$('deckPile').textContent=`今の山札は残り${r.pile.length}枚。順番は非公開です。ステージクリア報酬を選ぶと、新しいデッキを混ぜ直します。`;$('upgradeLog').replaceChildren();for(const u of r.upgrades){const line=document.createElement('p');line.textContent=`Lv.${u.stage}：${u.detail}`;$('upgradeLog').append(line);}if(!$('deckDialog').open)$('deckDialog').showModal();}
 function updateRogueUI(){const active=run.mode==='rogue';$('rogueHUD').hidden=!active;if(!active)return;const r=run.rogue;$('rogueStage').textContent=`STAGE ${r.stage} / ${ROGUE_STAGES}`;$('rogueProgress').textContent=`${formatScore(r.progress)} / ${formatScore(rogueGoal())} 点`;$('rogueMoves').textContent=`残り ${r.hands} 手`;$('rogueBar').style.width=Number(BigInt(r.progress)*100n/rogueGoal()>100n?100n:BigInt(r.progress)*100n/rogueGoal())+'%';$('rogueDeckSummary').textContent=`デッキ ${r.deck.length}枚 · 虹 ${r.deck.filter(c=>c.type==='rainbow').length}枚 · 爆弾率 ${r.bombRate}%`;$('clock').textContent=r.phase==='reward'?'報酬選択':r.phase==='win'?'踏破！':r.phase==='fail'?'終了':`${ROGUE_HANDS+(r.handBonus||0)}手勝負`;$('runState').textContent='ローグライト / 時間制限なし';$('rewardResume').hidden=r.phase!=='reward'||Boolean(rewardTarget);}
@@ -203,6 +215,12 @@ $('rewardTargetConfirm').onclick=()=>{
  if(target!==null)chooseReward(kind,target);
 };
 $('rewardTargetCancel').onclick=()=>{
+ if(rewardTarget){
+  const {kind,selectionId}=rewardTarget;
+  const state=observedState();
+  playLog.append([playLog.event('reward_selection_cancelled',{kind,selectionId},state)]);
+  save();
+ }
  endRewardTarget();
  render();
  updateRogueUI();
@@ -211,3 +229,4 @@ $('rewardTargetCancel').onclick=()=>{
 $('deckButton').onclick=showDeck;$('rewardDeck').onclick=showDeck;$('closeDeck').onclick=()=>$('deckDialog').close();$('rewardLater').onclick=()=>{rewardDismissed=true;$('rewardDialog').close();};$('rewardDialog').addEventListener('cancel',()=>{rewardDismissed=true;});$('rewardResume').onclick=showRewards;
 $('resumeRogue').onclick=()=>{if(busy||!rogueSave||rogueSave.run.status!=='playing')return;if(run.mode==='normal')normalSave=snapshot();else if(run.mode!=='rogue'&&run.status==='playing')finishRun('abandoned',elapsed(),false);applySnapshot(rogueSave);rewardDismissed=false;$('setupDialog').close();render();updateRunUI();save();settleRun();};
 load();
+telemetry.start();

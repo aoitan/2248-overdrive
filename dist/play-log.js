@@ -3,6 +3,7 @@
 const playLog = (() => {
   const schemaVersion = 1;
   const prefix = 'overdrive2248-gameplay-v1:';
+  const outboxPrefix = 'overdrive2248-play-log-outbox-v1:';
   const completedRunLimit = 12;
   const completedCharacterBudget = 1_200_000;
   const pending = new Map();
@@ -66,7 +67,7 @@ const playLog = (() => {
         total + key.length + JSON.stringify(batch).length, 0);
       return index >= limit || (index > 0 && retainedCharacters > completedCharacterBudget);
     });
-    const removeGroup = overBudget.reverse().find(group => !protectedIds.has(group.id));
+    const removeGroup = overBudget.reverse().find(group => !protectedIds.has(group.id) && !uploadOwner(group.id));
     if (!removeGroup) return false;
     const keys = removeGroup.entries.sort((a, b) => Number(Boolean(a.batch.endedSeq))
       - Number(Boolean(b.batch.endedSeq)));
@@ -127,7 +128,11 @@ const playLog = (() => {
       persist(prefix + game.id + ':end', {...batch, events: [], endedSeq: end.seq, endedAt: end.at});
     }
     persist(key, batch);
+    if (sequence[0].type === 'run_start') {
+      window.dispatchEvent(new CustomEvent('play-log-started', {detail: {id: game.id}}));
+    }
     if (end) {
+      window.dispatchEvent(new CustomEvent('play-log-ended', {detail: {id: game.id}}));
       while (prune(completedRunLimit)) {}
     }
   }
@@ -207,8 +212,61 @@ const playLog = (() => {
     }))};
   }
 
-  return {append, event, exportData, validateExport};
+  function uploadOwner(id) {
+    try {
+      return localStorage.getItem(outboxPrefix + id);
+    } catch {
+      return null;
+    }
+  }
+
+  function reserveUpload(id, owner) {
+    const prior = uploadOwner(id);
+    if (prior) return prior === owner;
+    localStorage.setItem(outboxPrefix + id, owner);
+    return true;
+  }
+
+  function releaseUpload(id, owner) {
+    if (uploadOwner(id) !== owner) return;
+    localStorage.removeItem(outboxPrefix + id);
+    while (prune(completedRunLimit)) {}
+  }
+
+  function uploadQueue(owner) {
+    const ids = new Set();
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(outboxPrefix) && localStorage.getItem(key) === owner) {
+        ids.add(key.slice(outboxPrefix.length));
+      }
+    }
+    if (!ids.size) return {ready: [], incomplete: 0};
+    const {schemaVersion, board, manifest, runs} = exportData();
+    const expected = new Map(manifest.map(entry => [entry.id, entry]));
+    const ready = [];
+    let incomplete = 0;
+    for (const log of runs) {
+      if (!ids.delete(log.id)) continue;
+      const record = expected.get(log.id);
+      if (!record.ended) continue;
+      if (log.integrity.status === 'complete') {
+        ready.push({schemaVersion, board, manifest: record, run: log});
+      } else {
+        incomplete++;
+      }
+    }
+    return {ready, incomplete: incomplete + ids.size};
+  }
+
+  return {append, event, exportData, validateExport, reserveUpload, releaseUpload, uploadQueue};
 })();
+
+window.playLogArchive = {
+  reserveUpload: playLog.reserveUpload,
+  releaseUpload: playLog.releaseUpload,
+  uploadQueue: playLog.uploadQueue
+};
 
 function observedTile(index, values = board, types = specials) {
   return {index, type: types[index] || 'number', exponent: exponent(values[index])};

@@ -98,15 +98,20 @@ function preview(){
    route.textContent=`⚡ OD · ${formatTile(start)} / ${formatTile(start*2n)}${pending?'（ステップも候補）':''}`;
   }else{
    const next=chosen.values.at(-1)*BigInt(chosen.ratio);
-   route.textContent=pending?`候補 ×${options.map(o=>o.ratio).join(' / ×')}${ready?`（離すと×${ready.ratio}）`:''}`:`×${chosen.ratio} ルート · 次は ${formatTile(next)}`;
+   route.textContent=pending?`候補 ×${options.map(o=>o.ratio).join(' / ×')}${ready?`（離すと×${ready.ratio}）`:''}`:`×${chosen.ratio} ルート`;
+   if(!pending&&(!ready||chosen.ratio===1))route.textContent+=` · 次は ${formatTile(next)}`;
   }
   if(!ready){
    const needed=chosen.minLength;
    $('result').textContent=`×${chosen.ratio}ステップは${needed}枚から。あと${needed-path.length}枚つなごう`;
    return;
   }
+  const tile=document.createElement('strong');
+  tile.className='merge-preview';
+  tile.textContent=`合体 → ${formatTile(merged())}`;
+  route.append(tile);
   const blast=blastFor(path);
-  $('result').innerHTML=`<span>${path.length} CONNECT${pending?' / 仮':''}</span><span>→</span><strong>${formatTile(merged())}</strong><span>${blast.detonated.size?'💣 '+blast.cleared.size+'枚 / −'+formatScore(blast.bonus):path.length>=5?'✦ COMBO!':''}</span>`;
+  $('result').innerHTML=`<span>${path.length} CONNECT${pending?' / 仮':''}</span><span>${blast.detonated.size?'💣 '+blast.cleared.size+'枚 / −'+formatScore(blast.bonus):path.length>=5?'✦ COMBO!':''}</span>`;
  }else{
   route.textContent=overdriveActive()?'⚡ OD · 開始タイルとその2倍をつなげる':CHAIN_GUIDE;
   $('result').textContent='上下左右のタイルをつなげよう';
@@ -143,6 +148,7 @@ async function commit(){
  const oldCells=[...$('grid').children],rects=oldCells.map(el=>el.getBoundingClientRect()),r=rects[end];
  const plan=planFall(board,selection,value,rand,specials,blast.cleared);
  path=[];$('line').setAttribute('points','');
+ preview();
  $('undo').disabled=true;$('hint').disabled=true;$('restart').disabled=true;$('arena').setAttribute('aria-busy','true');
  try{
   $('result').textContent=blast.detonated.size?`💣 ${blast.detonated.size}連爆！ 周囲${blast.cleared.size}枚を消去`:'① 最後のマスで合体';

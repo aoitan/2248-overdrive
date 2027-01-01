@@ -15,7 +15,7 @@ for(let t=0;t<100;t++){g.run(`board=Array.from({length:N},(_,i)=>2n**BigInt(i+1)
 console.log('PASS: seeded deal/rescue isolation, ratios/rainbows, exact 2^100 arithmetic, bombs, gravity, mode saves, TA/clock, legacy migration');
 
 (async()=>{
-const c=game();c.run("startGame('normal','BOMB');board=Array(N).fill(4n);specials=Array(N).fill(null);specials[6]='bomb';score=100n;path=[5,6];render();");await c.run('commit()');assert.equal(c.run('score'),96n);assert.equal(c.run('busy'),false);c.run("$('undo').onclick()");assert.equal(c.run('score'),100n);assert.equal(c.run('specials[6]'),'bomb');
+const c=game();c.run("startGame('normal','BOMB');board=Array(N).fill(4n);specials=Array(N).fill(null);specials[6]='bomb';score=100n;normalItemState.hand=['undo'];path=[5,6];render();");await c.run('commit()');assert.equal(c.run('score'),96n);assert.equal(c.run('busy'),false);c.run("$('undo').onclick()");assert.equal(c.run('score'),100n);assert.equal(c.run('specials[6]'),'bomb');assert.equal(c.run('normalItemState.hand.length'),0);
 c.run("startGame('tile100','BIG');board=Array(N).fill(2n);board[0]=1n<<99n;board[1]=1n<<99n;specials=Array(N).fill(null);path=[0,1];render();");c.time(1500);await c.run('commit()');assert.equal(c.run('run.status'),'complete');assert.equal(c.run('records.at(-1).maxExponent'),100);assert.equal(c.run('records.at(-1).score'),(1n<<100n).toString());
 console.log('PASS: complete async bomb penalty/undo and 2^100 timed finish');
 })().catch(e=>{console.error(e);process.exitCode=1;});

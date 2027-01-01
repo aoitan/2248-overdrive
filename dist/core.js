@@ -22,6 +22,7 @@ function rollSpecial(){
  return r<NORMAL_BOMB_PERCENT/100?'bomb':r<(NORMAL_BOMB_PERCENT+NORMAL_RAINBOW_PERCENT)/100?'rainbow':null;
 }
 function fresh(source=null,resetBefore=null){
+ normalItemsFresh();
  if(run.mode==='rogue'){
   const tiles=Array.from({length:N},rogueDraw);
   board=tiles.map(t=>t.value);specials=tiles.map(t=>t.type);
@@ -107,10 +108,12 @@ function paintTile(el,value,type,effective){
 }
 function tone(step=0,type='tap'){if(!sound)return;try{audioCtx??=new(window.AudioContext||window.webkitAudioContext)();audioCtx.resume();let t=audioCtx.currentTime;const notes=type==='merge'?[0,4,7,12]:[step%15];notes.forEach((n,j)=>{let o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';o.frequency.value=261.63*2**(n/12);g.gain.setValueAtTime(.0001,t+j*.065);g.gain.exponentialRampToValueAtTime(.1,t+j*.065+.01);g.gain.exponentialRampToValueAtTime(.0001,t+j*.065+.20);o.connect(g).connect(audioCtx.destination);o.start(t+j*.065);o.stop(t+j*.065+.22);});}catch(e){}}
 function render(popIndex=-1){
- const targeting=typeof rewardTarget!=='undefined'&&rewardTarget!==null;
+ const itemTargeting=normalItemsTargeting();
+ const rewardTargeting=typeof rewardTarget!=='undefined'&&rewardTarget!==null;
+ const targeting=itemTargeting||rewardTargeting;
  $('grid').replaceChildren(...board.map((v,i)=>{
   const b=document.createElement('button');
-  const targetClass=targeting?rewardTargetClass(i):'';
+  const targetClass=itemTargeting?normalItemsTargetClass(i):rewardTargeting?rewardTargetClass(i):'';
   b.className='tile'+(v>=512?' high':'')+(path.includes(i)?' selected':'')+(i===popIndex?' pop':'')+targetClass;
   b.dataset.i=i;
   paintTile(b,v,specials[i],rainbowValue(i));
@@ -118,16 +121,17 @@ function render(popIndex=-1){
   b.setAttribute('aria-pressed',path.includes(i)||targetClass===' reward-target-selected');
   if(targeting){
    b.disabled=!targetClass;
-   b.onclick=()=>rewardTargetTap(i);
+   b.onclick=()=>itemTargeting?normalItemsTargetTap(i):rewardTargetTap(i);
   }else{
    b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectTap(i);}});
   }
   return b;
  }));
- showScore('score',score);showScore('best',best);$('undo').disabled=busy||!previous||competitive();$('hint').disabled=busy||competitive();$('restart').disabled=busy;$('arena').setAttribute('aria-busy',busy);
+ showScore('score',score);showScore('best',best);$('hint').disabled=busy||competitive()||targeting;$('restart').disabled=busy;$('arena').setAttribute('aria-busy',busy);
  const active=overdriveActive();$('game').classList.toggle('fever',active);$('feverLabel').textContent=active?'⚡ OVERDRIVE / SCORE ×2':'OVERDRIVE CHARGE';$('charge').textContent=active?`残り ${fever} 手`:`${energy} / 100`;$('bar').style.width=(active?fever/5*100:energy)+'%';
  drawLine();
  preview(targeting);
+ normalItemsRender();
 }
 function drawLine(){let a=$('arena').getBoundingClientRect();$('line').setAttribute('points',path.map(i=>{let r=$('grid').children[i].getBoundingClientRect();return `${r.x+r.width/2-a.x},${r.y+r.height/2-a.y}`}).join(' '));}
 function preview(targeting=false){
@@ -135,7 +139,10 @@ function preview(targeting=false){
  $('result').hidden=targeting;
  if(targeting){
   route.classList.remove('locked');
-  route.textContent='報酬の対象を選んで確認';
+  if(normalItemsTargeting()){
+   const {kind,source}=normalItemState.target;
+   route.textContent=kind==='defuse'?'爆弾を選んでください':source===null?'入れ替えるタイルを選んでください':'光っている周囲の1枚とランダムに入れ替えます';
+  }else route.textContent='報酬の対象を選んで確認';
   return;
  }
  const options=routeOptions(path),ready=mergeOption(path,options);
@@ -152,6 +159,7 @@ function preview(targeting=false){
   }
   if(!ready){
    const needed=chosen.minLength;
+   route.textContent=`×${chosen.ratio}ステップは${needed}枚から · あと${needed-path.length}枚`;
    $('result').textContent=`×${chosen.ratio}ステップは${needed}枚から。あと${needed-path.length}枚つなごう`;
    return;
   }
@@ -191,7 +199,7 @@ function animateTile(el,frames,duration,extra={}){
 async function commit(){
  if(busy||path.length<2||!inputAllowed()||!validPath(path))return;
  moveCheckpoint=JSON.parse(encode(snapshot()));busy=true;dragging=false;
- previous={board:[...board],specials:[...specials],score,energy,fever,rngDeal,rngRescue,moves:run.moves,overdriveId:run.playLogOverdrive??null};
+ previous={board:[...board],specials:[...specials],score,energy,fever,rngDeal,rngRescue,moves:run.moves,overdriveId:run.playLogOverdrive??null,normalItems:normalItemsState()};
  const selection=[...path],blast=blastFor(selection),len=selection.length,value=merged(),end=selection.at(-1),active=fever>0,gain=value*(len>=5?2n:1n)*(active?2n:1n)-blast.bonus;
  const observedMove=observeChain(selection,blast,active,value,gain);
  const acceptedAt=elapsed();run.moves++;run.actions.push({path:selection,at:Math.round(acceptedAt)});
@@ -211,6 +219,7 @@ async function commit(){
   score=score+gain<0n?0n:score+gain;if(!competitive())best=best>score?best:score;checkTarget(value,acceptedAt);if(run.mode==='rogue')rogueAfterMove(gain);let entered=false;
   if(active)fever--;else{energy+=chainCharge(len);if(energy>=OVERDRIVE_CHARGE_THRESHOLD){energy=0;fever=OVERDRIVE_DURATION;entered=true;}}
   logChain(observedMove,plan,entered,acceptedAt);
+  normalItemsOnCommit(entered);
   moveCheckpoint=null;render();save();
   const cells=[...$('grid').children],targets=cells.map(el=>el.getBoundingClientRect());
   const step=rects[COLS].y-rects[0].y;
@@ -244,7 +253,7 @@ async function commit(){
   else if(len>=5)banner('SWEET COMBO!',`${len} CONNECT / ${gain>=0n?'+':''}${formatScore(gain)}`);
   $('result').innerHTML=`<strong>${gain>=0n?'+':''}${formatScore(gain)}</strong><span>${len} CONNECT / 合体 ${formatTile(value)}${blast.detonated.size?' / 💣 '+blast.cleared.size+'枚':''}</span>`;
  }finally{
-  moveCheckpoint=null;busy=false;settleRun();$('undo').disabled=!previous||competitive();$('hint').disabled=competitive();$('restart').disabled=false;$('arena').setAttribute('aria-busy','false');save();
+  moveCheckpoint=null;busy=false;settleRun();$('hint').disabled=competitive();$('restart').disabled=false;$('arena').setAttribute('aria-busy','false');normalItemsRender();save();
  }
 }
 function ensureMoves(){
@@ -275,7 +284,7 @@ function findHint(){
  for(let i=0;i<N&&bestPath.length<HINT_MAX_LENGTH;i++)dfs([i]);
  return bestPath;
 }
-$('hint').onclick=()=>{if(busy||competitive())return;path=[];render();let p=findHint();p.forEach(i=>$('grid').children[i].classList.add('hint'));toast(`${p.length}個つながる！ 光るマスをなぞろう`);};$('undo').onclick=()=>{if(busy||!previous||competitive())return;const before=observedState(),previousOverdrive=previous.overdriveId,undoneChainSeq=previous.chainSeq;({board,specials,score,energy,fever,rngDeal,rngRescue}=previous);run.moves=previous.moves;run.actions.pop();previous=null;path=[];logUndo(before,previousOverdrive,undoneChainSeq);render();save();toast('ひとつ前の盤面に戻しました');};$('sound').onclick=()=>{sound=!sound;$('sound').textContent=sound?'♪ SOUND ON':'♪ SOUND OFF';$('sound').setAttribute('aria-pressed',sound);if(sound)tone(0,'merge');};$('help').onclick=()=>$('helpDialog').showModal();$('closeHelp').onclick=()=>$('helpDialog').close();$('restart').onclick=()=>openSetup();$('cancelReset').onclick=()=>$('resetDialog').close();$('confirmReset').onclick=()=>{if(busy)return;const before=observedState();fresh(null,before);$('resetDialog').close();};
+$('hint').onclick=()=>{if(busy||competitive())return;path=[];render();let p=findHint();p.forEach(i=>$('grid').children[i].classList.add('hint'));toast(`${p.length}個つながる！ 光るマスをなぞろう`);};$('undo').onclick=()=>{if(busy||competitive())return;normalItemsUndo();};$('sound').onclick=()=>{sound=!sound;$('sound').textContent=sound?'♪ SOUND ON':'♪ SOUND OFF';$('sound').setAttribute('aria-pressed',sound);if(sound)tone(0,'merge');};$('help').onclick=()=>$('helpDialog').showModal();$('closeHelp').onclick=()=>$('helpDialog').close();$('restart').onclick=()=>openSetup();$('cancelReset').onclick=()=>$('resetDialog').close();$('confirmReset').onclick=()=>{if(busy)return;const before=observedState();fresh(null,before);$('resetDialog').close();};
 for(const id of ['score','best']){const el=$(id);el.setAttribute('role','button');el.tabIndex=0;el.onclick=()=>{if(id==='best'&&competitive())toast(modes[run.mode].name+'の自己記録：'+el.textContent);else toast((id==='score'?'スコア：':'自己ベスト：')+(id==='score'?score:best).toLocaleString('ja-JP'));};el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.onclick();}};}
 function toast(s){$('toast').textContent=s;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
 function banner(title,sub){let el=document.createElement('div');el.className='burst';el.append(document.createTextNode(title));let small=document.createElement('small');small.textContent=sub;el.append(small);$('arena').append(el);setTimeout(()=>el.remove(),950);if(!reduced){$('arena').classList.remove('shake');void $('arena').offsetWidth;$('arena').classList.add('shake');}}

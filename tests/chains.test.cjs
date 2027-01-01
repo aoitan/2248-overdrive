@@ -118,6 +118,7 @@ test('rainbows keep their ordinary resolution and take the starting value in an 
 
 test('OD consumes one hand, stacks with the combo, and applies blast penalties to actual values', async () => {
   const g = withBoard([4, 8, 4, 8, 4], {4: 'bomb', 9: 'rainbow'});
+  g.run("normalItemState.hand=['undo']; render()");
   g.run('fever = 1; [0,1,2,3,4].forEach(add)');
   assert.match(g.els.route.textContent, /OD.*4 \/ 8/);
   await g.run('commit()');
